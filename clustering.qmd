@@ -1,0 +1,272 @@
+---
+title: "Spatial Autocorrelation"
+format: html
+editor: visual
+Author: Omar Abdul-Rahman
+---
+
+# Introduction
+
+Spatial autocorrelation measures how similar or dissimilar values are across space. It helps identify whether high or low values cluster together more than would be expected by chance. In this session, we focus on Moran’s I—both global and local—and learn how to compute and interpret spatial autocorrelation using R.
+
+# Learning Objectives
+
+By the end of this lesson, you will be able to:
+
+-   Understand the concept of spatial autocorrelation.
+-   Calculate and interpret Global and Local Moran’s I.
+-   Visualize spatial autocorrelation using scatterplots and cluster maps.
+-   Apply `spdep` functions to real-world spatial data.
+
+# Required Packages
+
+```{r}
+#| warning: false
+#| message: false
+
+options(scipen = 999)
+
+library(sf)         # For spatial vector data
+library(spdep)      # For spatial weights and autocorrelation statistics
+library(tmap)       # For spatial plotting
+library(tidyverse)  # For general data manipulation
+```
+
+## Package Explanations
+
+-   **sf**: Used to read and handle shapefiles.
+-   **spdep**: Calculates global and local spatial statistics such as Moran's I.
+-   **tmap**: Visualizes spatial patterns and statistical results.
+-   **tidyverse**: A collection of packages for data manipulation and cleaning.
+
+# What Is Spatial Autocorrelation?
+
+Spatial autocorrelation quantifies the degree to which similar values occur near each other in space. It can be:
+
+-   **Positive**: similar values cluster (e.g., high next to high)
+-   **Negative**: dissimilar values cluster (e.g., high next to low)
+-   **None**: spatial randomness
+
+# Global vs. Local Analyses
+
+Understanding the difference between **Global** and **Local** spatial autocorrelation is crucial for choosing the right method:
+
+-   **Global Moran's I** provides a single value summarizing the overall spatial pattern in the entire dataset. It answers: "Is there spatial autocorrelation in general?"
+    -   Useful when you want to test for a broad pattern across the whole map.
+    -   Limitation: It does not tell *where* clustering occurs.
+-   **Local Moran's I** provides a value for each location, identifying clusters and spatial outliers.
+    -   Answers: "Which specific areas are driving the clustering?"
+    -   Helps map *hot spots* (e.g., high-high clusters) and *cold spots* (e.g., low-low clusters).
+
+| Feature       | Global Moran's I          | Local Moran's I            |
+|---------------|---------------------------|----------------------------|
+| Output        | Single summary statistic  | One value per spatial unit |
+| Use case      | Detect overall clustering | Identify clusters/outliers |
+| Visualization | Scatterplot               | Cluster maps               |
+
+# 
+
+# Global Moran’s I {#global-morans-i}
+
+This statistic provides a single summary value for the entire study area. It answers: Is there an overall clustering pattern?
+
+**Hypothesis:**
+
+$$
+H_0: I = E[I] \text{(no spatial autocorrelation)}\newline
+H_a: I \ne E[I] \text{(spatial autocorrelation exist)}
+$$
+
+```{r}
+
+nc <- st_read(system.file("shape/nc.shp", package="sf"))
+nc <- nc %>% 
+      mutate(CRIME = SID74 / BIR74 * 1000)
+
+nb <- poly2nb(nc) #find neighbors
+lw <- nb2listw(nb, style="W") #create neighbor list weights
+
+# Global Moran’s I
+moran.test(nc$CRIME, lw) 
+```
+
+-   `poly2nb()` creates a neighbor list.
+-   `nb2listw()` converts the list into spatial weights.
+-   `moran.test()` computes Moran's I and gives a p-value for significance.
+
+# Moran’s I Scatterplot
+
+This plot compares a variable with its spatial lag (neighbor average). It helps visualize global spatial autocorrelation.
+
+```{r}
+moran.plot(nc$CRIME, lw)
+```
+
+-   `moran.plot()` displays the standardized variable vs. its spatial lag.
+-   Points in:
+    -   Top-right: High-High
+    -   Bottom-left: Low-Low
+    -   Others: spatial outliers
+
+# Local Moran’s I
+
+Local Moran’s I identifies individual areas contributing to spatial clustering. It detects local hot spots and spatial outliers.
+
+```{r}
+local_moran <- localmoran(nc$CRIME, lw)
+
+# Add p-values and z-scores to the dataframe
+nc <- nc %>%
+  mutate(local_I = local_moran[,1],
+         p_val = local_moran[,5])
+```
+
+-   `localmoran()` calculates Local Moran's I for each area.
+-   The output includes statistic, expectation, variance, z-score, and p-value.
+
+# Mapping Clusters
+
+We can visualize statistically significant clusters on a map.
+
+```{r}
+nc <- nc %>%
+  mutate(cluster = case_when(
+    local_I > 0 & scale(CRIME) > 0 & p_val < 0.05 ~ "High-High",
+    local_I > 0 & scale(CRIME) < 0 & p_val < 0.05 ~ "Low-Low",
+    local_I < 0 & scale(CRIME) > 0 & p_val < 0.05 ~ "High-Low",
+    local_I < 0 & scale(CRIME) < 0 & p_val < 0.05 ~ "Low-High",
+    TRUE ~ "Not significant"
+  ))
+
+# Plot cluster types
+tm_shape(nc) +
+  tm_fill("cluster", palette = "Set1", title = "Local Moran's I Clusters") +
+  tm_borders()
+```
+
+# Local Moran’s I Interpretation
+
+Identify clusters of the following types:
+
+-   High-High: areas of high values with neighbors of high values,
+
+-   High-Low: areas of high values with neighbors of low values,
+
+-   Low-High: areas of low values with neighbors of high values,
+
+-   Low-Low: areas of low values with neighbors of low values.
+
+# Summary Table
+
+| Statistic        | Function       | Purpose                             |
+|------------------|----------------|-------------------------------------|
+| Global Moran's I | `moran.test()` | Overall spatial autocorrelation     |
+| Scatterplot      | `moran.plot()` | Visualization of global correlation |
+| Local Moran's I  | `localmoran()` | Identifies clusters and outliers    |
+
+# Lab Activity
+
+1.  For the `nc` dataset, use a copy of the code in the [Global Moran’s I](#global-morans-i) section and the `SID79` and `BIR79` variables to create a new variable called `crime79` .
+
+```{r}
+library(sf)
+library(spdep)
+library(tidyverse)
+library(tmap)
+
+#nc shapefile dataset
+nc <- st_read(system.file("shape/nc.shp", package = "sf"))
+
+#Crime79 using SID79 and BIR79
+nc <- nc %>%
+  mutate(crime79 = SID79 / BIR79 * 1000)
+
+#Neighbors and weights
+nb <- poly2nb(nc)
+lw <- nb2listw(nb, style = "W")
+
+#Global Moran's I for crime79
+moran.test(nc$crime79, lw)
+
+```
+
+2.  Compute Global Moran’s I for the new `crime79` variable in the `nc` dataset.
+
+```{r}
+
+#Crime79 variable
+nc <- nc %>%
+  mutate(crime79 = SID79 / BIR79 * 1000)
+
+#Neighbors
+nb <- poly2nb(nc)
+
+#Create spatial weights
+lw <- nb2listw(nb, style = "W")
+
+#Global Moran's I
+moran.test(nc$crime79, lw)
+
+moran.plot(nc$crime79, lw)
+
+```
+
+3.  Interpret the scatterplot: Which quadrant has the most counties?Is there high or low clustering based on the line slope? Answer at the bullet point below.
+
+-   The **bottom-left quadrant** appears to contain the most counties, with many observations also clustered in the **top-right quadrant**. This indicates that many counties tend to have values similar to their neighboring counties.
+
+    The fitted line has a **positive slope**, which suggests **positive spatial autocorrelation**. In other words, there is **clustering of similar crime79 values**, where low-value counties are often near low-value counties and high-value counties are often near high-value counties.
+
+4.  Map Local Moran’s I and highlight areas with significant clusters.
+
+```{r}
+
+#Computing Local Moran's I
+local_moran79 <- localmoran(nc$crime79, lw)
+
+#Adding results to nc
+nc <- nc %>%
+  mutate(
+    local_I79 = local_moran79[, 1],
+    p_val79 = local_moran79[, 5],
+    z_crime79 = as.numeric(scale(crime79))
+  )
+
+#Classify clusters
+nc <- nc %>%
+  mutate(cluster79 = case_when(
+    local_I79 > 0 & z_crime79 > 0 & p_val79 < 0.05 ~ "High-High",
+    local_I79 > 0 & z_crime79 < 0 & p_val79 < 0.05 ~ "Low-Low",
+    local_I79 < 0 & z_crime79 > 0 & p_val79 < 0.05 ~ "High-Low",
+    local_I79 < 0 & z_crime79 < 0 & p_val79 < 0.05 ~ "Low-High",
+    TRUE ~ "Not significant"
+  ))
+
+#Map Local Moran's I clusters
+tm_shape(nc) +
+  tm_fill("cluster79", palette = "Set1", title = "Local Moran's I Clusters") +
+  tm_borders()
+
+```
+
+5.  Explore what happens when you change the neighbor definition to k-nearest.
+
+```{r}
+#Centroid coordinates
+coords <- st_coordinates(st_centroid(nc))
+
+#4-nearest neighbors
+knn4 <- knearneigh(coords, k = 4)
+
+#Converted to neighbor list
+nb_knn4 <- knn2nb(knn4)
+
+#Spatial weights
+lw_knn4 <- nb2listw(nb_knn4, style = "W")
+
+#Global Moran's I using k-nearest neighbors
+moran.test(nc$crime79, lw_knn4)
+
+#Moran scatterplot
+moran.plot(nc$crime79, lw_knn4)
+```
